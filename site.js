@@ -200,3 +200,69 @@
     });
   }
 })();
+
+/* Mesure d'audience sans cookie (01.12.2026), rangée dans la même base que gruyeres-tickets.com.
+   Rien n'est gardé sur l'appareil. Un visiteur venu du site de billets apporte son numéro de visite (?gtv=)
+   pour qu'on suive son parcours d'un site à l'autre ; le numéro est retiré de l'adresse aussitôt. */
+(function () {
+  "use strict";
+  var q = new URLSearchParams(location.search);
+  try {
+    if (q.get("notrack") === "1") localStorage.setItem("gt-notrack", "1");
+    if (q.get("notrack") === "0") localStorage.removeItem("gt-notrack");
+    if (localStorage.getItem("gt-notrack") === "1") return;
+  } catch (e) {}
+  var gtv = /^[a-z0-9]{4,12}$/.test(q.get("gtv") || "") ? q.get("gtv") : "";
+  if (gtv && history.replaceState) {
+    q.delete("gtv");
+    var s = q.toString();
+    history.replaceState(null, "", location.pathname + (s ? "?" + s : "") + location.hash);
+  }
+  var V = gtv || Math.random().toString(36).slice(2, 10), done = {}, t0 = Date.now(), maxScroll = 0;
+  var URL_E = "https://www.gruyeres-tickets.com/api/e";
+  function ref() {
+    try { var h = document.referrer ? new URL(document.referrer).hostname : ""; return h === location.hostname ? "" : h; } catch (e) { return ""; }
+  }
+  function src() {
+    if (gtv) return "from_gt";
+    var u = ["utm_source", "utm_medium", "utm_campaign"].map(function (k) { return q.get(k) || ""; }).join("|").replace(/^\|+$/, "");
+    return u || (q.get("gclid") ? "gads" : "");
+  }
+  function send(ev, d) {
+    try {
+      var body = JSON.stringify({ ev: ev, v: V, p: "/tours" + location.pathname, l: document.documentElement.lang, d: d == null ? null : String(d),
+        r: ev === "t_view" ? ref() : null, u: ev === "t_view" ? src() : null, w: window.innerWidth });
+      var blob = new Blob([body], { type: "text/plain" });  // text/plain : pas de demande préalable entre les deux sites
+      if (navigator.sendBeacon) navigator.sendBeacon(URL_E, blob);
+      else fetch(URL_E, { method: "POST", body: body, keepalive: true, mode: "no-cors" });
+    } catch (e) {}
+  }
+  function once(ev, d) { if (done[ev]) return; done[ev] = 1; send(ev, d); }
+
+  send("t_view");
+  window.addEventListener("scroll", function () {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    if (h > 0) maxScroll = Math.max(maxScroll, Math.round(100 * window.scrollY / h));
+  }, { passive: true });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a");
+    if (!a) return;
+    var h = a.getAttribute("href") || "";
+    if (/gruyeres-tickets\.com/.test(h)) send("t_click", "tickets:" + h.replace(/^https?:\/\/[^/]+/, ""));
+    else if (/^mailto:/.test(h)) send("t_click", "mail");
+    else if (/^tel:/.test(h)) send("t_click", "tel");
+    else if (/wa\.me|whatsapp/.test(h)) send("t_click", "whatsapp");
+    else if (/^https?:/.test(h) && a.hostname !== location.hostname) send("t_click", "out:" + a.hostname);
+  });
+  var f = document.getElementById("request-form");
+  if (f) f.addEventListener("submit", function () { once("t_form"); });  // le contenu du formulaire n'est jamais envoyé ici
+  document.addEventListener("toggle", function (e) {
+    if (e.target.tagName === "DETAILS" && e.target.open) {
+      var s = e.target.querySelector("summary");
+      send("t_faq", s ? s.textContent.slice(0, 90) : "");
+    }
+  }, true);
+  function leave() { once("t_leave", Math.round((Date.now() - t0) / 1000) + "s|" + maxScroll + "%"); }
+  window.addEventListener("pagehide", leave);
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") leave(); });
+})();
